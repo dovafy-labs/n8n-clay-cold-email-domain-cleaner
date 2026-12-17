@@ -1,0 +1,96 @@
+{
+  "name": "MailTrust Cold Email SEG Firewall & RDAP Lead Router",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "When clicking Execute Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://mailtrust-email-deliverability-domain-security.p.rapidapi.com/v1/email/check",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{ $json.email || 'cto@stripe.com' }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-RapidAPI-Key",
+              "value": "REPLACE_WITH_YOUR_RAPIDAPI_KEY"
+            },
+            {
+              "name": "X-RapidAPI-Host",
+              "value": "mailtrust-email-deliverability-domain-security.p.rapidapi.com"
+            }
+          ]
+        }
+      },
+      "id": "mailtrust-check",
+      "name": "MailTrust Dual-Verdict Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.coldEmailVerdict }}",
+                    "rightValue": "SAFE_TO_SEND",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "Safe for Cold Sequence"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.coldEmailVerdict }}",
+                    "rightValue": "CAUTION_SEG_GATEWAY",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "SEG Firewall - Route to LinkedIn 1:1"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "route-verdict",
+      "name": "Route by SEG & Bounce Risk",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [720, 300]
+    }
+  ],
+  "connections": {
+    "When clicking Execute Workflow": {
+      "main": [[{ "node": "MailTrust Dual-Verdict Check", "type": "main", "index": 0 }]]
+    },
+    "MailTrust Dual-Verdict Check": {
+      "main": [[{ "node": "Route by SEG & Bounce Risk", "type": "main", "index": 0 }]]
+    }
+  }
+}

@@ -1,0 +1,289 @@
+{
+  "name": "Filter Proofpoint & Mimecast SEG Traps + RDAP Fraud Before Cold Email Sequences",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## MailTrust Cold Email SEG & RDAP Lead Router\n\n### What this workflow solves\nTraditional SMTP verifiers label **Proofpoint** and **Mimecast** enterprise domains as generic `Catch-All` and miss newly registered `<30d` fraud domains. This template inspects every prospect via 100% HTTPS DoH + Official RDAP (zero TCP port 25 probes) and splits leads into 3 clean lanes:\n\n1. **Safe for Cold Sequence** (`SAFE_TO_SEND`) -> push to Instantly, Smartlead, or HubSpot\n2. **Enterprise SEG Firewall** (`CAUTION_SEG_GATEWAY`) -> divert to LinkedIn or 1:1 plain-text warm outreach\n3. **Suppress / Review** (`DO_NOT_SEND`, `CAUTION_ROLE_OR_FREEMAIL`) -> drop dead MX, disposables, typos, and `<7d` burner domains\n\n### 60-Second Setup\n1. Get a free API key (100 calls/month) on RapidAPI: `mailtrust-email-deliverability-domain-security`\n2. Open the **MailTrust Dual-Verdict Check** node and replace `REPLACE_WITH_YOUR_RAPIDAPI_KEY` in the `X-RapidAPI-Key` header (or use n8n Header Auth credentials).\n3. Click **Test workflow** using the built-in 4-lead sample list, then swap the sample node for Google Sheets, HubSpot, Apollo CSV, or a Webhook trigger.",
+        "height": 420,
+        "width": 460,
+        "color": 4
+      },
+      "id": "sticky-setup",
+      "name": "Setup & Architecture Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-260, -140]
+    },
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Test Trigger (Replace with Webhook or Sheet)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [260, 260]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Replace these RFC 2606 placeholder addresses with your own prospect leads (e.g. from Google Sheets, HubSpot, or Apollo).\nreturn [\n  { json: { firstName: 'Lead 1', company: 'Example Corp', email: 'lead1@example.com' } },\n  { json: { firstName: 'Lead 2', company: 'Example Org', email: 'lead2@example.org' } },\n  { json: { firstName: 'Lead 3', company: 'Example Net', email: 'lead3@example.net' } },\n  { json: { firstName: 'Lead 4', company: 'Sample Co', email: 'test@example.com' } }\n];"
+      },
+      "id": "sample-leads",
+      "name": "Sample B2B Prospect List (4 Test Cases)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 260]
+    },
+    {
+      "parameters": {
+        "content": "### Step 2: Deterministic SEG + RDAP Audit\nCalls `GET /v1/email/check` for each lead.\n\n- Set `X-RapidAPI-Key` via **Generic Credential -> Header Auth** (recommended on n8n Cloud) or paste your key into the header parameter.\n- `continueOnFail` / retry ensures one transient error never halts your lead batch.",
+        "height": 220,
+        "width": 320,
+        "color": 5
+      },
+      "id": "sticky-api",
+      "name": "API Credential Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [700, -10]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://mailtrust-email-deliverability-domain-security.p.rapidapi.com/v1/email/check",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{ $json.email }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-RapidAPI-Key",
+              "value": "REPLACE_WITH_YOUR_RAPIDAPI_KEY"
+            },
+            {
+              "name": "X-RapidAPI-Host",
+              "value": "mailtrust-email-deliverability-domain-security.p.rapidapi.com"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "retry": {
+            "maxTries": 2,
+            "waitBetweenTries": 1000
+          }
+        }
+      },
+      "id": "mailtrust-check",
+      "name": "MailTrust Dual-Verdict Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 260],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ {\n  firstName: $('Sample B2B Prospect List (4 Test Cases)').item.json.firstName,\n  company: $('Sample B2B Prospect List (4 Test Cases)').item.json.company,\n  email: $json.email || $('Sample B2B Prospect List (4 Test Cases)').item.json.email,\n  coldEmailVerdict: $json.coldEmailVerdict || 'DO_NOT_SEND',\n  signupVerdict: $json.signupVerdict || 'CHALLENGE',\n  trustScore: $json.trustScore ?? 0,\n  provider: $json.mx?.provider || 'UNKNOWN',\n  segGateway: $json.mx?.segGateway || null,\n  domainAgeDays: $json.rdap?.domainAgeDays ?? null,\n  suggestedEmail: $json.suggestedEmail || null,\n  reasons: ($json.reasons || []).join(', ')\n} }}",
+        "options": {}
+      },
+      "id": "normalize-fields",
+      "name": "Merge Lead + MailTrust Signals",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1000, 260]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.coldEmailVerdict }}",
+                    "rightValue": "SAFE_TO_SEND",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Safe for Cold Sequence"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.coldEmailVerdict }}",
+                    "rightValue": "CAUTION_SEG_GATEWAY",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SEG Firewall - Route to LinkedIn 1:1"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "route-verdict",
+      "name": "Route by SEG & Risk Verdict",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [1260, 260]
+    },
+    {
+      "parameters": {
+        "content": "### Step 3: Connect Your Destination Tools\n- **Top Lane (`SAFE_TO_SEND`)**: Connect Instantly, Smartlead, Lemlist, or HubSpot.\n- **Middle Lane (`CAUTION_SEG_GATEWAY`)**: Connect LinkedIn outreach, SDR manual task queue, or plain-text low-volume sequence.\n- **Bottom Lane (`Suppress / Typo`)**: Log suppressed leads or trigger typo auto-correction review (`suggestedEmail`).",
+        "height": 200,
+        "width": 400,
+        "color": 6
+      },
+      "id": "sticky-destinations",
+      "name": "Routing Destinations Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1480, -30]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ { ...$json, nextAction: 'PUSH_TO_COLD_EMAIL_SEQUENCE' } }}",
+        "options": {}
+      },
+      "id": "lane-safe",
+      "name": "Lane 1: Ready for Instantly / Smartlead",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1540, 120]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ { ...$json, nextAction: 'DIVERT_TO_LINKEDIN_OR_1TO1_WARM_OUTREACH' } }}",
+        "options": {}
+      },
+      "id": "lane-seg",
+      "name": "Lane 2: Proofpoint / Mimecast SEG Queue",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1540, 280]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ { ...$json, nextAction: $json.suggestedEmail ? 'REVIEW_DOMAIN_TYPO' : 'SUPPRESS_DO_NOT_SEND' } }}",
+        "options": {}
+      },
+      "id": "lane-suppress",
+      "name": "Lane 3: Suppress Traps, Disposables & Typos",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1540, 440]
+    }
+  ],
+  "connections": {
+    "Manual Test Trigger (Replace with Webhook or Sheet)": {
+      "main": [
+        [
+          {
+            "node": "Sample B2B Prospect List (4 Test Cases)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample B2B Prospect List (4 Test Cases)": {
+      "main": [
+        [
+          {
+            "node": "MailTrust Dual-Verdict Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MailTrust Dual-Verdict Check": {
+      "main": [
+        [
+          {
+            "node": "Merge Lead + MailTrust Signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Lead + MailTrust Signals": {
+      "main": [
+        [
+          {
+            "node": "Route by SEG & Risk Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by SEG & Risk Verdict": {
+      "main": [
+        [
+          {
+            "node": "Lane 1: Ready for Instantly / Smartlead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lane 2: Proofpoint / Mimecast SEG Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lane 3: Suppress Traps, Disposables & Typos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
