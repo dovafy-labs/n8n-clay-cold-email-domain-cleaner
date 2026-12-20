@@ -14,8 +14,8 @@ Traditional SMTP verifiers flag Proofpoint and Mimecast enterprise accounts as g
 
 ## Included Templates
 
-- `n8n-official-creator-template.json`: Complete ready-to-run n8n workflow with 3 setup Sticky Notes, built-in 4-lead sample list, retry handling, field merging, and 3 destination lanes (`Safe for Cold Sequence`, `Proofpoint / Mimecast SEG Queue`, `Suppress Traps & Typos`). Ready for n8n Cloud and n8n Creator Portal submission.
-- `n8n-workflow-mailtrust-seg-filter.json`: Minimal 3-node n8n starter template.
+- `n8n-official-creator-template.json`: Full production RevOps workflow (30 functional nodes + 5 color-coded Sticky Notes) built for n8n Cloud & self-hosted n8n: weekday `08:00` Schedule Trigger, Google Sheets lead ingestion with normalization & deduplication, 1-by-1 rate-safe `Loop Over Items` (`250 ms` pacing), native n8n `Header Auth` (`X-RapidAPI-Key`, zero hardcoded keys), isolated `Error_Log` error branch, idempotent CRM status stamping, **4-lane routing** (`SAFE_TO_SEND` -> sequencer webhook; `CAUTION_SEG_GATEWAY` -> deep `GET /v1/domain/audit` for SPF 10-lookup & DMARC posture + `SEG_Enterprise_Queue` + Slack SDR alert; `CAUTION_ROLE_OR_FREEMAIL` -> `Manual_Triage`; `DO_NOT_SEND` -> automatic typo re-verification via `suggestedEmail` to `Typo_Review` vs `Suppression_List`), and an end-of-run **Daily Deliverability Hygiene Digest** posted to Slack.
+- `n8n-workflow-mailtrust-seg-filter.json`: Minimal 3-node n8n starter template for quick local prototyping.
 - `clean_leads_csv.py`: Zero-dependency Python 3 enricher (`urllib.request`, zero `pip install`). Auto-detects `Email` / `Email Address` / `email` columns from Apollo or HubSpot exports, **preserves all original columns** (`First Name`, `Company`, `Title`, etc.), and appends `mailtrust_*` verdict columns.
 
 ## 3-Step Clay HTTP API Column Recipe

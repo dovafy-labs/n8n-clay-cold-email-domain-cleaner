@@ -1,54 +1,206 @@
 {
-  "name": "Filter Proofpoint & Mimecast SEG Traps + RDAP Fraud Before Cold Email Sequences",
+  "name": "Route Cold Email Leads by SEG Firewall, RDAP Fraud & Typo Risk with MailTrust, Google Sheets & Slack",
   "nodes": [
     {
       "parameters": {
-        "content": "## MailTrust Cold Email SEG & RDAP Lead Router\n\n### What this workflow solves\nTraditional SMTP verifiers label **Proofpoint** and **Mimecast** enterprise domains as generic `Catch-All` and miss newly registered `<30d` fraud domains. This template inspects every prospect via 100% HTTPS DoH + Official RDAP (zero TCP port 25 probes) and splits leads into 3 clean lanes:\n\n1. **Safe for Cold Sequence** (`SAFE_TO_SEND`) -> push to Instantly, Smartlead, or HubSpot\n2. **Enterprise SEG Firewall** (`CAUTION_SEG_GATEWAY`) -> divert to LinkedIn or 1:1 plain-text warm outreach\n3. **Suppress / Review** (`DO_NOT_SEND`, `CAUTION_ROLE_OR_FREEMAIL`) -> drop dead MX, disposables, typos, and `<7d` burner domains\n\n### 60-Second Setup\n1. Get a free API key (100 calls/month) on RapidAPI: `mailtrust-email-deliverability-domain-security`\n2. Open the **MailTrust Dual-Verdict Check** node and replace `REPLACE_WITH_YOUR_RAPIDAPI_KEY` in the `X-RapidAPI-Key` header (or use n8n Header Auth credentials).\n3. Click **Test workflow** using the built-in 4-lead sample list, then swap the sample node for Google Sheets, HubSpot, Apollo CSV, or a Webhook trigger.",
-        "height": 420,
-        "width": 460,
+        "content": "## MailTrust Cold Email Deliverability & SEG Firewall Guard\n\n### Why this workflow exists\nTraditional SMTP verifiers flag **Proofpoint**, **Mimecast**, **Barracuda**, **Symantec MessageLabs**, and **Cisco IronPort** enterprise domains as generic `Catch-All` and miss `<30d` RDAP burner domains. Sending high-volume sequences into these traps ruins sender reputation.\n\nThis production pipeline runs every weekday morning, reads pending leads from **Google Sheets**, normalizes and deduplicates rows, audits each prospect via **MailTrust (100% HTTPS DoH + Official RDAP, zero port-25 probes)**, stamps the CRM sheet so leads are never re-billed, runs a **deep DNS/SPF/DMARC audit** on SEG-protected accounts, **auto-reverifies domain typos**, isolates API errors without halting the batch, and posts a **Daily Deliverability Hygiene Digest** to Slack.\n\n### Setup Checklist (3 minutes)\n1. **MailTrust RapidAPI Header Auth**: Grab a free key (100 calls/mo) on RapidAPI (`mailtrust-email-deliverability-domain-security`). In n8n, create a **Generic Credential -> Header Auth** with Header Name `X-RapidAPI-Key` and your key as Value, then attach it to all three MailTrust HTTP Request nodes.\n2. **Google Sheets**: Create a workbook with tabs `Pending_Leads` (`email`, `firstName`, `lastName`, `company`, `source`, `mailtrust_status`, `cold_verdict`, `trust_score`, `seg_gateway`, `checked_at`), `SEG_Enterprise_Queue`, `Typo_Review`, `Manual_Triage`, `Suppression_List`, and `Error_Log`. Paste your Sheet ID into all Google Sheets nodes.\n3. **Slack & Sequencer Webhook**: Connect Slack and pick your channels (`#outbound-enterprise-seg` and `#outbound-ops`). Point `Push Safe Lead to Cold Sequencer` to your Instantly, Smartlead, Lemlist, or HubSpot webhook.",
+        "height": 560,
+        "width": 520,
         "color": 4
       },
-      "id": "sticky-setup",
-      "name": "Setup & Architecture Note",
+      "id": "mt-sticky-overview",
+      "name": "Overview & Setup Checklist",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
-      "position": [-260, -140]
+      "position": [
+        -440,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 1. Ingest, Normalize & Deduplicate\n- Triggers every weekday at 08:00 (or click **Test workflow**).\n- Reads `Pending_Leads`, skips already-audited rows, trims/lowercases addresses, strips duplicates in the same run, and exits cleanly when zero pending leads remain.",
+        "height": 210,
+        "width": 860,
+        "color": 5
+      },
+      "id": "mt-sticky-ingest",
+      "name": "Stage 1: Ingest & Deduplicate",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        140,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 2. Rate-Safe MailTrust Audit, Idempotent CRM Stamp & Error Isolation\n- Loops 1 lead at a time with 250 ms pacing to respect API rate limits.\n- Calls `GET /v1/email/check` via native n8n **Header Auth** (zero hardcoded keys).\n- Stamps `Pending_Leads` immediately so scheduled runs never double-audit leads; HTTP failures route to `Error_Log` without halting the batch.",
+        "height": 210,
+        "width": 1120,
+        "color": 7
+      },
+      "id": "mt-sticky-audit",
+      "name": "Stage 2: MailTrust Check & Error Path",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1060,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 3. 4-Lane Intelligent Routing\n- **Safe (`SAFE_TO_SEND`)**: Push directly to Instantly / Smartlead / HubSpot sequencer webhook.\n- **SEG Firewall (`CAUTION_SEG_GATEWAY`)**: Run deep `GET /v1/domain/audit` (recursive SPF 10-lookup count, DMARC policy, grade) -> log enterprise queue + alert SDRs in Slack to switch to LinkedIn/1:1 plain text.\n- **Role / Freemail (`CAUTION_ROLE_OR_FREEMAIL`)**: Route to `Manual_Triage`.\n- **Blocked / Typo (`DO_NOT_SEND`)**: If `suggestedEmail` is present (common domain typo), auto-reverify the corrected address before logging to `Typo_Review`; otherwise write to `Suppression_List`.",
+        "height": 230,
+        "width": 1340,
+        "color": 6
+      },
+      "id": "mt-sticky-routing",
+      "name": "Stage 3: 4-Lane Deliverability Routing",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2240,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 4. Daily Deliverability Hygiene Digest\nWhen `Loop Leads` completes (`done` branch), aggregates exact lane counts, top enterprise SEG gateways encountered, typos auto-repaired, and sender-reputation threats prevented, then posts a concise summary to Slack.",
+        "height": 200,
+        "width": 560,
+        "color": 3
+      },
+      "id": "mt-sticky-digest",
+      "name": "Stage 4: End-of-Run Slack Digest",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "mt-schedule-trigger",
+      "name": "Weekday 08:00 Lead Hygiene Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Pending_Leads",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "mt-read-pending-leads",
+      "name": "Read Pending Leads (Google Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        400,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filter rows without a MailTrust status, normalize emails, and deduplicate within this run.\nconst seen = new Set();\nconst valid = [];\n\nfor (const item of $input.all()) {\n  const row = item.json || {};\n  const existingStatus = String(row.mailtrust_status || '').trim();\n  if (existingStatus) continue;\n\n  const rawEmail = String(row.email || row.Email || row['Email Address'] || '').trim().toLowerCase();\n  if (!rawEmail || !rawEmail.includes('@')) continue;\n  if (seen.has(rawEmail)) continue;\n  seen.add(rawEmail);\n\n  const domain = rawEmail.split('@')[1] || '';\n  valid.push({\n    json: {\n      row_number: row.row_number ?? null,\n      firstName: String(row.firstName || row['First Name'] || '').trim(),\n      lastName: String(row.lastName || row['Last Name'] || '').trim(),\n      company: String(row.company || row.Company || '').trim(),\n      source: String(row.source || row.Source || 'sheet').trim(),\n      email: rawEmail,\n      domain,\n    },\n  });\n}\n\nif (valid.length === 0) {\n  return [{ json: { _emptyBatch: true, pendingCount: 0 } }];\n}\n\nreturn valid;"
+      },
+      "id": "mt-normalize-dedup",
+      "name": "Normalize, Filter Pending & Deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        620,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-email",
+              "leftValue": "={{ Boolean($json.email) && !$json._emptyBatch }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "mt-has-leads-if",
+      "name": "Has Pending Leads?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        840,
+        320
+      ]
     },
     {
       "parameters": {},
-      "id": "manual-trigger",
-      "name": "Manual Test Trigger (Replace with Webhook or Sheet)",
-      "type": "n8n-nodes-base.manualTrigger",
+      "id": "mt-noop-empty",
+      "name": "No Pending Leads (Stop Cleanly)",
+      "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
-      "position": [260, 260]
+      "position": [
+        840,
+        560
+      ]
     },
     {
       "parameters": {
-        "jsCode": "// Replace these RFC 2606 placeholder addresses with your own prospect leads (e.g. from Google Sheets, HubSpot, or Apollo).\nreturn [\n  { json: { firstName: 'Lead 1', company: 'Example Corp', email: 'lead1@example.com' } },\n  { json: { firstName: 'Lead 2', company: 'Example Org', email: 'lead2@example.org' } },\n  { json: { firstName: 'Lead 3', company: 'Example Net', email: 'lead3@example.net' } },\n  { json: { firstName: 'Lead 4', company: 'Sample Co', email: 'test@example.com' } }\n];"
+        "batchSize": 1,
+        "options": {}
       },
-      "id": "sample-leads",
-      "name": "Sample B2B Prospect List (4 Test Cases)",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [500, 260]
-    },
-    {
-      "parameters": {
-        "content": "### Step 2: Deterministic SEG + RDAP Audit\nCalls `GET /v1/email/check` for each lead.\n\n- Set `X-RapidAPI-Key` via **Generic Credential -> Header Auth** (recommended on n8n Cloud) or paste your key into the header parameter.\n- `continueOnFail` / retry ensures one transient error never halts your lead batch.",
-        "height": 220,
-        "width": 320,
-        "color": 5
-      },
-      "id": "sticky-api",
-      "name": "API Credential Note",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [700, -10]
+      "id": "mt-loop-leads",
+      "name": "Loop Leads (1 by 1)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1100,
+        320
+      ]
     },
     {
       "parameters": {
         "method": "GET",
         "url": "https://mailtrust-email-deliverability-domain-security.p.rapidapi.com/v1/email/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendQuery": true,
         "queryParameters": {
           "parameters": [
@@ -62,10 +214,6 @@
         "headerParameters": {
           "parameters": [
             {
-              "name": "X-RapidAPI-Key",
-              "value": "REPLACE_WITH_YOUR_RAPIDAPI_KEY"
-            },
-            {
               "name": "X-RapidAPI-Host",
               "value": "mailtrust-email-deliverability-domain-security.p.rapidapi.com"
             },
@@ -78,29 +226,121 @@
         "options": {
           "timeout": 15000,
           "retry": {
-            "maxTries": 2,
-            "waitBetweenTries": 1000
+            "maxTries": 3,
+            "waitBetweenTries": 1500
           }
         }
       },
-      "id": "mailtrust-check",
-      "name": "MailTrust Dual-Verdict Check",
+      "id": "mt-email-check",
+      "name": "MailTrust Email Check (SEG + RDAP)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [760, 260],
-      "onError": "continueRegularOutput"
+      "position": [
+        1360,
+        340
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Error_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ $('Loop Leads (1 by 1)').item.json.email }}",
+            "company": "={{ $('Loop Leads (1 by 1)').item.json.company }}",
+            "error_message": "={{ $json.error?.message || $json.message || 'MailTrust HTTP request failed' }}",
+            "failed_at": "={{ $now.toISO() }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "mt-log-api-error",
+      "name": "Log API Error (Google Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1620,
+        620
+      ]
     },
     {
       "parameters": {
         "mode": "raw",
-        "jsonOutput": "={{ {\n  firstName: $('Sample B2B Prospect List (4 Test Cases)').item.json.firstName,\n  company: $('Sample B2B Prospect List (4 Test Cases)').item.json.company,\n  email: $json.email || $('Sample B2B Prospect List (4 Test Cases)').item.json.email,\n  coldEmailVerdict: $json.coldEmailVerdict || 'DO_NOT_SEND',\n  signupVerdict: $json.signupVerdict || 'CHALLENGE',\n  trustScore: $json.trustScore ?? 0,\n  provider: $json.mx?.provider || 'UNKNOWN',\n  segGateway: $json.mx?.segGateway || null,\n  domainAgeDays: $json.rdap?.domainAgeDays ?? null,\n  suggestedEmail: $json.suggestedEmail || null,\n  reasons: ($json.reasons || []).join(', ')\n} }}",
+        "jsonOutput": "={{ {\n  email: $('Loop Leads (1 by 1)').item.json.email,\n  company: $('Loop Leads (1 by 1)').item.json.company,\n  lane: 'API_ERROR',\n  coldEmailVerdict: 'API_ERROR',\n  segGateway: null,\n  typoRepaired: false,\n  apiError: true\n} }}",
         "options": {}
       },
-      "id": "normalize-fields",
+      "id": "mt-summary-error",
+      "name": "Tag Error Item for Digest",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1880,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ {\n  row_number: $('Loop Leads (1 by 1)').item.json.row_number,\n  firstName: $('Loop Leads (1 by 1)').item.json.firstName,\n  lastName: $('Loop Leads (1 by 1)').item.json.lastName,\n  company: $('Loop Leads (1 by 1)').item.json.company,\n  source: $('Loop Leads (1 by 1)').item.json.source,\n  email: $json.email || $('Loop Leads (1 by 1)').item.json.email,\n  domain: $json.domain || $('Loop Leads (1 by 1)').item.json.domain,\n  coldEmailVerdict: $json.coldEmailVerdict || 'DO_NOT_SEND',\n  signupVerdict: $json.signupVerdict || 'CHALLENGE',\n  trustScore: $json.trustScore ?? 0,\n  provider: $json.mx?.provider || 'UNKNOWN',\n  providerLabel: $json.mx?.providerLabel || 'Unknown',\n  isSegGateway: Boolean($json.mx?.isSegGateway),\n  segGateway: $json.mx?.segGateway || null,\n  coldOutreachRisk: $json.mx?.coldOutreachRisk || 'UNKNOWN',\n  spfExceedsLimit: Boolean($json.domainAuth?.spfExceedsLimit),\n  dmarcPolicy: $json.domainAuth?.dmarcPolicy || 'missing',\n  domainAgeDays: $json.rdap?.domainAgeDays ?? null,\n  isNewlyRegistered: Boolean($json.rdap?.isNewlyRegistered),\n  isDisposable: Boolean($json.isDisposable),\n  isThreatListed: Boolean($json.threatIntel?.isListed),\n  threatSources: ($json.threatIntel?.sources || []).join(', '),\n  suggestedEmail: $json.suggestedEmail || null,\n  reasons: ($json.reasons || []).join(', '),\n  checkedAt: $json.checkedAt || $now.toISO()\n} }}",
+        "options": {}
+      },
+      "id": "mt-enrich-signals",
       "name": "Merge Lead + MailTrust Signals",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [1000, 260]
+      "position": [
+        1620,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Pending_Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "email"
+          ],
+          "value": {
+            "email": "={{ $json.email }}",
+            "mailtrust_status": "AUDITED",
+            "cold_verdict": "={{ $json.coldEmailVerdict }}",
+            "trust_score": "={{ $json.trustScore }}",
+            "seg_gateway": "={{ $json.segGateway || 'NONE' }}",
+            "checked_at": "={{ $json.checkedAt }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "mt-stamp-crm-sheet",
+      "name": "Stamp Audited Status in CRM Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1880,
+        320
+      ]
     },
     {
       "parameters": {
@@ -115,7 +355,7 @@
                 },
                 "conditions": [
                   {
-                    "leftValue": "={{ $json.coldEmailVerdict }}",
+                    "leftValue": "={{ $('Merge Lead + MailTrust Signals').item.json.coldEmailVerdict }}",
                     "rightValue": "SAFE_TO_SEND",
                     "operator": {
                       "type": "string",
@@ -137,7 +377,7 @@
                 },
                 "conditions": [
                   {
-                    "leftValue": "={{ $json.coldEmailVerdict }}",
+                    "leftValue": "={{ $('Merge Lead + MailTrust Signals').item.json.coldEmailVerdict }}",
                     "rightValue": "CAUTION_SEG_GATEWAY",
                     "operator": {
                       "type": "string",
@@ -148,7 +388,29 @@
                 "combinator": "and"
               },
               "renameOutput": true,
-              "outputKey": "SEG Firewall - Route to LinkedIn 1:1"
+              "outputKey": "Enterprise SEG Firewall"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Merge Lead + MailTrust Signals').item.json.coldEmailVerdict }}",
+                    "rightValue": "CAUTION_ROLE_OR_FREEMAIL",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Freemail or Role Account"
             }
           ]
         },
@@ -156,90 +418,566 @@
           "fallbackOutput": "extra"
         }
       },
-      "id": "route-verdict",
-      "name": "Route by SEG & Risk Verdict",
+      "id": "mt-route-verdict",
+      "name": "Route by Cold Email Verdict",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
-      "position": [1260, 260]
+      "position": [
+        2240,
+        320
+      ]
     },
     {
       "parameters": {
-        "content": "### Step 3: Connect Your Destination Tools\n- **Top Lane (`SAFE_TO_SEND`)**: Connect Instantly, Smartlead, Lemlist, or HubSpot.\n- **Middle Lane (`CAUTION_SEG_GATEWAY`)**: Connect LinkedIn outreach, SDR manual task queue, or plain-text low-volume sequence.\n- **Bottom Lane (`Suppress / Typo`)**: Log suppressed leads or trigger typo auto-correction review (`suggestedEmail`).",
-        "height": 200,
-        "width": 400,
-        "color": 6
+        "method": "POST",
+        "url": "https://api.example.com/v1/sequencer/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  first_name: $('Merge Lead + MailTrust Signals').item.json.firstName,\n  last_name: $('Merge Lead + MailTrust Signals').item.json.lastName,\n  company_name: $('Merge Lead + MailTrust Signals').item.json.company,\n  custom_variables: {\n    mailtrust_score: $('Merge Lead + MailTrust Signals').item.json.trustScore,\n    mail_provider: $('Merge Lead + MailTrust Signals').item.json.providerLabel,\n    dmarc_policy: $('Merge Lead + MailTrust Signals').item.json.dmarcPolicy\n  }\n} }}",
+        "options": {
+          "timeout": 10000
+        }
       },
-      "id": "sticky-destinations",
-      "name": "Routing Destinations Note",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [1480, -30]
-    },
-    {
-      "parameters": {
-        "mode": "raw",
-        "jsonOutput": "={{ { ...$json, nextAction: 'PUSH_TO_COLD_EMAIL_SEQUENCE' } }}",
-        "options": {}
-      },
-      "id": "lane-safe",
-      "name": "Lane 1: Ready for Instantly / Smartlead",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "position": [1540, 120]
-    },
-    {
-      "parameters": {
-        "mode": "raw",
-        "jsonOutput": "={{ { ...$json, nextAction: 'DIVERT_TO_LINKEDIN_OR_1TO1_WARM_OUTREACH' } }}",
-        "options": {}
-      },
-      "id": "lane-seg",
-      "name": "Lane 2: Proofpoint / Mimecast SEG Queue",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "position": [1540, 280]
+      "id": "mt-push-sequencer",
+      "name": "Push Safe Lead to Cold Sequencer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2540,
+        60
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
         "mode": "raw",
-        "jsonOutput": "={{ { ...$json, nextAction: $json.suggestedEmail ? 'REVIEW_DOMAIN_TYPO' : 'SUPPRESS_DO_NOT_SEND' } }}",
+        "jsonOutput": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  company: $('Merge Lead + MailTrust Signals').item.json.company,\n  lane: 'SAFE_TO_SEND',\n  coldEmailVerdict: 'SAFE_TO_SEND',\n  segGateway: null,\n  typoRepaired: false,\n  apiError: false\n} }}",
         "options": {}
       },
-      "id": "lane-suppress",
-      "name": "Lane 3: Suppress Traps, Disposables & Typos",
+      "id": "mt-summary-safe",
+      "name": "Tag Safe Lead for Digest",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [1540, 440]
+      "position": [
+        2840,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://mailtrust-email-deliverability-domain-security.p.rapidapi.com/v1/domain/audit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "domain",
+              "value": "={{ $('Merge Lead + MailTrust Signals').item.json.domain }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-RapidAPI-Host",
+              "value": "mailtrust-email-deliverability-domain-security.p.rapidapi.com"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "retry": {
+            "maxTries": 2,
+            "waitBetweenTries": 1000
+          }
+        }
+      },
+      "id": "mt-seg-domain-audit",
+      "name": "Deep Domain Audit for SEG Account",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2540,
+        280
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  firstName: $('Merge Lead + MailTrust Signals').item.json.firstName,\n  company: $('Merge Lead + MailTrust Signals').item.json.company,\n  domain: $('Merge Lead + MailTrust Signals').item.json.domain,\n  segGateway: $('Merge Lead + MailTrust Signals').item.json.segGateway || $json.mx?.segGateway || 'ENTERPRISE_SEG',\n  trustScore: $('Merge Lead + MailTrust Signals').item.json.trustScore,\n  domainGrade: $json.grade || 'N/A',\n  spfLookupCount: $json.spf?.dnsLookupCount ?? null,\n  spfExceedsLimit: Boolean($json.spf?.exceedsLookupLimit),\n  dmarcPolicy: $json.dmarc?.policy || $('Merge Lead + MailTrust Signals').item.json.dmarcPolicy,\n  dmarcStage: $json.dmarcRolloutPlan?.currentStage || 'UNKNOWN',\n  spfSplitNeeded: Boolean($json.spfSubdomainSplitPlan?.needed),\n  riskFlags: ($json.riskFlags || []).join(', '),\n  recommendedPlay: 'Divert from automated cold email pool -> LinkedIn + 1:1 plain-text outreach',\n  checkedAt: $('Merge Lead + MailTrust Signals').item.json.checkedAt\n} }}",
+        "options": {}
+      },
+      "id": "mt-seg-brief",
+      "name": "Build Enterprise SEG Account Brief",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2800,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "SEG_Enterprise_Queue",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ $json.email }}",
+            "company": "={{ $json.company }}",
+            "domain": "={{ $json.domain }}",
+            "seg_gateway": "={{ $json.segGateway }}",
+            "domain_grade": "={{ $json.domainGrade }}",
+            "spf_lookups": "={{ $json.spfLookupCount }}",
+            "dmarc_policy": "={{ $json.dmarcPolicy }}",
+            "recommended_play": "={{ $json.recommendedPlay }}",
+            "checked_at": "={{ $json.checkedAt }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "mt-sheet-seg-queue",
+      "name": "Log Enterprise SEG Queue (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3060,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SEG_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=:shield: *Enterprise SEG Account Diverted from Automated Cold Pool*\n• *Prospect*: {{ $('Build Enterprise SEG Account Brief').item.json.firstName }} ({{ $('Build Enterprise SEG Account Brief').item.json.email }})\n• *Company*: {{ $('Build Enterprise SEG Account Brief').item.json.company || $('Build Enterprise SEG Account Brief').item.json.domain }}\n• *SEG Firewall*: `{{ $('Build Enterprise SEG Account Brief').item.json.segGateway }}`\n• *DNS Posture*: Grade `{{ $('Build Enterprise SEG Account Brief').item.json.domainGrade }}` | SPF Lookups: `{{ $('Build Enterprise SEG Account Brief').item.json.spfLookupCount ?? 'n/a' }}/10` | DMARC: `{{ $('Build Enterprise SEG Account Brief').item.json.dmarcPolicy }}`\n• *Next Play*: {{ $('Build Enterprise SEG Account Brief').item.json.recommendedPlay }}",
+        "otherOptions": {}
+      },
+      "id": "mt-slack-seg-alert",
+      "name": "Alert SDR Team on Slack (SEG)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        3320,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ {\n  email: $('Build Enterprise SEG Account Brief').item.json.email,\n  company: $('Build Enterprise SEG Account Brief').item.json.company,\n  lane: 'CAUTION_SEG_GATEWAY',\n  coldEmailVerdict: 'CAUTION_SEG_GATEWAY',\n  segGateway: $('Build Enterprise SEG Account Brief').item.json.segGateway,\n  typoRepaired: false,\n  apiError: false\n} }}",
+        "options": {}
+      },
+      "id": "mt-summary-seg",
+      "name": "Tag SEG Lead for Digest",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3580,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Manual_Triage",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ $('Merge Lead + MailTrust Signals').item.json.email }}",
+            "company": "={{ $('Merge Lead + MailTrust Signals').item.json.company }}",
+            "verdict": "={{ $('Merge Lead + MailTrust Signals').item.json.coldEmailVerdict }}",
+            "trust_score": "={{ $('Merge Lead + MailTrust Signals').item.json.trustScore }}",
+            "reasons": "={{ $('Merge Lead + MailTrust Signals').item.json.reasons }}",
+            "checked_at": "={{ $('Merge Lead + MailTrust Signals').item.json.checkedAt }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "mt-sheet-manual-triage",
+      "name": "Log Freemail/Role to Manual Triage",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2540,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  company: $('Merge Lead + MailTrust Signals').item.json.company,\n  lane: 'CAUTION_ROLE_OR_FREEMAIL',\n  coldEmailVerdict: 'CAUTION_ROLE_OR_FREEMAIL',\n  segGateway: null,\n  typoRepaired: false,\n  apiError: false\n} }}",
+        "options": {}
+      },
+      "id": "mt-summary-triage",
+      "name": "Tag Role/Freemail for Digest",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2840,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-typo",
+              "leftValue": "={{ Boolean($('Merge Lead + MailTrust Signals').item.json.suggestedEmail) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "mt-has-typo-if",
+      "name": "Has Domain Typo Suggestion?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2540,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://mailtrust-email-deliverability-domain-security.p.rapidapi.com/v1/email/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{ $('Merge Lead + MailTrust Signals').item.json.suggestedEmail }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-RapidAPI-Host",
+              "value": "mailtrust-email-deliverability-domain-security.p.rapidapi.com"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "mt-reverify-typo",
+      "name": "Auto Re-Verify Suggested Typo Fix",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2800,
+        660
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Typo_Review",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "original_email": "={{ $('Merge Lead + MailTrust Signals').item.json.email }}",
+            "suggested_email": "={{ $('Merge Lead + MailTrust Signals').item.json.suggestedEmail }}",
+            "reverified_verdict": "={{ $json.coldEmailVerdict || 'MANUAL_CHECK' }}",
+            "reverified_score": "={{ $json.trustScore ?? 0 }}",
+            "company": "={{ $('Merge Lead + MailTrust Signals').item.json.company }}",
+            "checked_at": "={{ $now.toISO() }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "mt-sheet-typo-review",
+      "name": "Log Repaired Typo Lead (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3060,
+        660
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  company: $('Merge Lead + MailTrust Signals').item.json.company,\n  lane: 'TYPO_REPAIRED',\n  coldEmailVerdict: 'DO_NOT_SEND',\n  segGateway: null,\n  typoRepaired: true,\n  apiError: false\n} }}",
+        "options": {}
+      },
+      "id": "mt-summary-typo",
+      "name": "Tag Typo Repair for Digest",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3320,
+        660
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Suppression_List",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ $('Merge Lead + MailTrust Signals').item.json.email }}",
+            "company": "={{ $('Merge Lead + MailTrust Signals').item.json.company }}",
+            "verdict": "={{ $('Merge Lead + MailTrust Signals').item.json.coldEmailVerdict }}",
+            "signup_verdict": "={{ $('Merge Lead + MailTrust Signals').item.json.signupVerdict }}",
+            "is_disposable": "={{ $('Merge Lead + MailTrust Signals').item.json.isDisposable }}",
+            "domain_age_days": "={{ $('Merge Lead + MailTrust Signals').item.json.domainAgeDays }}",
+            "is_threat_listed": "={{ $('Merge Lead + MailTrust Signals').item.json.isThreatListed }}",
+            "reasons": "={{ $('Merge Lead + MailTrust Signals').item.json.reasons }}",
+            "checked_at": "={{ $('Merge Lead + MailTrust Signals').item.json.checkedAt }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "mt-sheet-suppress",
+      "name": "Write to Global Suppression List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2800,
+        860
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  company: $('Merge Lead + MailTrust Signals').item.json.company,\n  lane: 'SUPPRESSED',\n  coldEmailVerdict: 'DO_NOT_SEND',\n  segGateway: null,\n  typoRepaired: false,\n  apiError: false\n} }}",
+        "options": {}
+      },
+      "id": "mt-summary-suppress",
+      "name": "Tag Suppressed Lead for Digest",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3060,
+        860
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 0.25,
+        "unit": "seconds"
+      },
+      "id": "mt-wait-throttle",
+      "name": "Rate-Safe Pause (250ms)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3840,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map((i) => i.json || {});\nconst counts = {\n  total: items.length,\n  safe: 0,\n  seg: 0,\n  triage: 0,\n  typoRepaired: 0,\n  suppressed: 0,\n  apiErrors: 0,\n};\nconst segVendors = {};\n\nfor (const row of items) {\n  if (row.lane === 'SAFE_TO_SEND') counts.safe++;\n  else if (row.lane === 'CAUTION_SEG_GATEWAY') {\n    counts.seg++;\n    const v = row.segGateway || 'ENTERPRISE_SEG';\n    segVendors[v] = (segVendors[v] || 0) + 1;\n  } else if (row.lane === 'CAUTION_ROLE_OR_FREEMAIL') counts.triage++;\n  else if (row.lane === 'TYPO_REPAIRED') counts.typoRepaired++;\n  else if (row.lane === 'API_ERROR') counts.apiErrors++;\n  else counts.suppressed++;\n}\n\nconst protectedCount = counts.seg + counts.suppressed + counts.typoRepaired;\nconst protectedPct = counts.total > 0 ? Math.round((protectedCount / counts.total) * 100) : 0;\nconst topSegSummary = Object.entries(segVendors)\n  .sort((a, b) => b[1] - a[1])\n  .slice(0, 5)\n  .map(([k, v]) => `${k} (${v})`)\n  .join(', ') || 'None';\n\nreturn [{ json: { ...counts, protectedCount, protectedPct, topSegSummary, runAt: new Date().toISOString() } }];"
+      },
+      "id": "mt-aggregate-digest",
+      "name": "Aggregate Daily Hygiene Metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_OPS_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=:white_check_mark: *MailTrust Daily Cold-Email Hygiene Digest*\n• *Total Leads Audited*: {{ $json.total }}\n• *Safe -> Cold Sequencer*: {{ $json.safe }}\n• *Enterprise SEG -> LinkedIn/1:1*: {{ $json.seg }} ({{ $json.topSegSummary }})\n• *Typos Auto-Reverified*: {{ $json.typoRepaired }}\n• *Role/Freemail -> Manual Triage*: {{ $json.triage }}\n• *Suppressed (Burner/Disposable/Threat)*: {{ $json.suppressed }}\n• *API Errors Logged*: {{ $json.apiErrors }}\n• *Sender Domain Risk Prevented*: `{{ $json.protectedPct }}%` ({{ $json.protectedCount }}/{{ $json.total }} leads diverted or suppressed before sending)",
+        "otherOptions": {}
+      },
+      "id": "mt-slack-daily-digest",
+      "name": "Post Daily Hygiene Digest (Slack)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1620,
+        -100
+      ]
     }
   ],
   "connections": {
-    "Manual Test Trigger (Replace with Webhook or Sheet)": {
+    "Weekday 08:00 Lead Hygiene Trigger": {
       "main": [
         [
           {
-            "node": "Sample B2B Prospect List (4 Test Cases)",
+            "node": "Read Pending Leads (Google Sheets)",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Sample B2B Prospect List (4 Test Cases)": {
+    "Read Pending Leads (Google Sheets)": {
       "main": [
         [
           {
-            "node": "MailTrust Dual-Verdict Check",
+            "node": "Normalize, Filter Pending & Deduplicate",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MailTrust Dual-Verdict Check": {
+    "Normalize, Filter Pending & Deduplicate": {
+      "main": [
+        [
+          {
+            "node": "Has Pending Leads?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Pending Leads?": {
+      "main": [
+        [
+          {
+            "node": "Loop Leads (1 by 1)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Pending Leads (Stop Cleanly)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Leads (1 by 1)": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Daily Hygiene Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "MailTrust Email Check (SEG + RDAP)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MailTrust Email Check (SEG + RDAP)": {
       "main": [
         [
           {
             "node": "Merge Lead + MailTrust Signals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log API Error (Google Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Tag Error Item for Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag Error Item for Digest": {
+      "main": [
+        [
+          {
+            "node": "Rate-Safe Pause (250ms)",
             "type": "main",
             "index": 0
           }
@@ -250,32 +988,244 @@
       "main": [
         [
           {
-            "node": "Route by SEG & Risk Verdict",
+            "node": "Stamp Audited Status in CRM Sheet",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Route by SEG & Risk Verdict": {
+    "Stamp Audited Status in CRM Sheet": {
       "main": [
         [
           {
-            "node": "Lane 1: Ready for Instantly / Smartlead",
+            "node": "Route by Cold Email Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Cold Email Verdict": {
+      "main": [
+        [
+          {
+            "node": "Push Safe Lead to Cold Sequencer",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Lane 2: Proofpoint / Mimecast SEG Queue",
+            "node": "Deep Domain Audit for SEG Account",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Lane 3: Suppress Traps, Disposables & Typos",
+            "node": "Log Freemail/Role to Manual Triage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Domain Typo Suggestion?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Push Safe Lead to Cold Sequencer": {
+      "main": [
+        [
+          {
+            "node": "Tag Safe Lead for Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag Safe Lead for Digest": {
+      "main": [
+        [
+          {
+            "node": "Rate-Safe Pause (250ms)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deep Domain Audit for SEG Account": {
+      "main": [
+        [
+          {
+            "node": "Build Enterprise SEG Account Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Enterprise SEG Account Brief": {
+      "main": [
+        [
+          {
+            "node": "Log Enterprise SEG Queue (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Enterprise SEG Queue (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Alert SDR Team on Slack (SEG)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert SDR Team on Slack (SEG)": {
+      "main": [
+        [
+          {
+            "node": "Tag SEG Lead for Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag SEG Lead for Digest": {
+      "main": [
+        [
+          {
+            "node": "Rate-Safe Pause (250ms)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Freemail/Role to Manual Triage": {
+      "main": [
+        [
+          {
+            "node": "Tag Role/Freemail for Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag Role/Freemail for Digest": {
+      "main": [
+        [
+          {
+            "node": "Rate-Safe Pause (250ms)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Domain Typo Suggestion?": {
+      "main": [
+        [
+          {
+            "node": "Auto Re-Verify Suggested Typo Fix",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write to Global Suppression List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto Re-Verify Suggested Typo Fix": {
+      "main": [
+        [
+          {
+            "node": "Log Repaired Typo Lead (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Repaired Typo Lead (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Tag Typo Repair for Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag Typo Repair for Digest": {
+      "main": [
+        [
+          {
+            "node": "Rate-Safe Pause (250ms)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write to Global Suppression List": {
+      "main": [
+        [
+          {
+            "node": "Tag Suppressed Lead for Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag Suppressed Lead for Digest": {
+      "main": [
+        [
+          {
+            "node": "Rate-Safe Pause (250ms)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate-Safe Pause (250ms)": {
+      "main": [
+        [
+          {
+            "node": "Loop Leads (1 by 1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Daily Hygiene Metrics": {
+      "main": [
+        [
+          {
+            "node": "Post Daily Hygiene Digest (Slack)",
             "type": "main",
             "index": 0
           }
@@ -283,6 +1233,7 @@
       ]
     }
   },
+  "pinData": {},
   "settings": {
     "executionOrder": "v1"
   }
