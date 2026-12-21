@@ -2,84 +2,164 @@
   "name": "Route Cold Email Leads by SEG Firewall, RDAP Fraud & Typo Risk with MailTrust, Google Sheets & Slack",
   "nodes": [
     {
-      "parameters": {
-        "content": "## MailTrust Cold Email Deliverability & SEG Firewall Guard\n\n### Why this workflow exists\nTraditional SMTP verifiers flag **Proofpoint**, **Mimecast**, **Barracuda**, **Symantec MessageLabs**, and **Cisco IronPort** enterprise domains as generic `Catch-All` and miss `<30d` RDAP burner domains. Sending high-volume sequences into these traps ruins sender reputation.\n\nThis production pipeline runs every weekday morning, reads pending leads from **Google Sheets**, normalizes and deduplicates rows, audits each prospect via **MailTrust (100% HTTPS DoH + Official RDAP, zero port-25 probes)**, stamps the CRM sheet so leads are never re-billed, runs a **deep DNS/SPF/DMARC audit** on SEG-protected accounts, **auto-reverifies domain typos**, isolates API errors without halting the batch, and posts a **Daily Deliverability Hygiene Digest** to Slack.\n\n### Setup Checklist (3 minutes)\n1. **MailTrust RapidAPI Header Auth**: Grab a free key (100 calls/mo) on RapidAPI (`mailtrust-email-deliverability-domain-security`). In n8n, create a **Generic Credential -> Header Auth** with Header Name `X-RapidAPI-Key` and your key as Value, then attach it to all three MailTrust HTTP Request nodes.\n2. **Google Sheets**: Create a workbook with tabs `Pending_Leads` (`email`, `firstName`, `lastName`, `company`, `source`, `mailtrust_status`, `cold_verdict`, `trust_score`, `seg_gateway`, `checked_at`), `SEG_Enterprise_Queue`, `Typo_Review`, `Manual_Triage`, `Suppression_List`, and `Error_Log`. Paste your Sheet ID into all Google Sheets nodes.\n3. **Slack & Sequencer Webhook**: Connect Slack and pick your channels (`#outbound-enterprise-seg` and `#outbound-ops`). Point `Push Safe Lead to Cold Sequencer` to your Instantly, Smartlead, Lemlist, or HubSpot webhook.",
-        "height": 560,
-        "width": 520,
-        "color": 4
-      },
       "id": "mt-sticky-overview",
-      "name": "Overview & Setup Checklist",
+      "name": "Sticky Note - Overview & Setup",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -440,
-        -120
-      ]
+        -520,
+        -340
+      ],
+      "parameters": {
+        "width": 520,
+        "height": 1100,
+        "color": 4,
+        "content": "## MailTrust Cold Email Deliverability & SEG Firewall Guard\n\n### Why use this workflow?\nStandard SMTP verifiers mark enterprise **Proofpoint**, **Mimecast**, **Barracuda**, **Symantec**, and **Cisco IronPort** domains as generic `Catch-All` and miss `<30d` RDAP burner domains. Blasting sequences into those traps damages sender reputation.\n\nThis pipeline audits pending leads with **MailTrust (100% HTTPS DoH + Official RDAP, zero port-25 probes)**, stamps your CRM so leads are never billed twice, runs a deep DNS/SPF/DMARC audit on SEG accounts, auto-reverifies domain typos, and posts a daily Slack hygiene digest.\n\n---\n\n### 3-Minute Setup Checklist\n1. **MailTrust RapidAPI Key** *(Free 100 calls/mo)*\n   - Subscribe on RapidAPI (`mailtrust-email-deliverability-domain-security`).\n   - Create an n8n **Header Auth** credential: Header Name `X-RapidAPI-Key`, Value `<your key>`.\n   - Attach it to all 3 MailTrust HTTP Request nodes.\n2. **Google Sheets Workbook**\n   - Create tabs: `Pending_Leads`, `SEG_Enterprise_Queue`, `Typo_Review`, `Manual_Triage`, `Suppression_List`, and `Error_Log`.\n   - Required `Pending_Leads` columns: `email`, `firstName`, `lastName`, `company`, `source`, `mailtrust_status`, `cold_verdict`, `trust_score`, `seg_gateway`, `checked_at`.\n   - Replace `REPLACE_WITH_YOUR_GOOGLE_SHEET_ID` in the Google Sheets nodes.\n3. **Slack Channels**\n   - Connect Slack and select channels for **SEG SDR Alerts** and the **Daily Hygiene Digest**.\n4. **Cold Sequencer Webhook**\n   - Update `Push Safe Lead to Cold Sequencer` with your Instantly, Smartlead, Lemlist, or HubSpot webhook URL.\n\n---\n\n### Color Legend\n- **Blue**: Trigger & Deduplication\n- **Gray**: Audit Loop, Router & Pacing\n- **Green**: Safe -> Cold Sequencer\n- **Yellow**: Enterprise SEG -> Deep Audit + Slack\n- **Orange**: Freemail / Role -> Manual Triage\n- **Red**: Typo Repair / Suppression\n- **Purple**: Daily Slack Hygiene Digest"
+      }
     },
     {
-      "parameters": {
-        "content": "### 1. Ingest, Normalize & Deduplicate\n- Triggers every weekday at 08:00 (or click **Test workflow**).\n- Reads `Pending_Leads`, skips already-audited rows, trims/lowercases addresses, strips duplicates in the same run, and exits cleanly when zero pending leads remain.",
-        "height": 210,
-        "width": 860,
-        "color": 5
-      },
-      "id": "mt-sticky-ingest",
-      "name": "Stage 1: Ingest & Deduplicate",
+      "id": "mt-sticky-stage1",
+      "name": "Sticky Note - Stage 1 Ingest",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        140,
-        40
-      ]
+        60,
+        120
+      ],
+      "parameters": {
+        "width": 960,
+        "height": 600,
+        "color": 5,
+        "content": "## 1. Trigger, Ingest & Deduplicate Leads\n- Runs every weekday at **08:00** (or click **Test workflow** for on-demand runs).\n- Reads `Pending_Leads`, skips rows already stamped `AUDITED`, lowercases/trims addresses, removes duplicates, and exits cleanly when no new leads are queued."
+      }
     },
     {
-      "parameters": {
-        "content": "### 2. Rate-Safe MailTrust Audit, Idempotent CRM Stamp & Error Isolation\n- Loops 1 lead at a time with 250 ms pacing to respect API rate limits.\n- Calls `GET /v1/email/check` via native n8n **Header Auth** (zero hardcoded keys).\n- Stamps `Pending_Leads` immediately so scheduled runs never double-audit leads; HTTP failures route to `Error_Log` without halting the batch.",
-        "height": 210,
-        "width": 1120,
-        "color": 7
-      },
-      "id": "mt-sticky-audit",
-      "name": "Stage 2: MailTrust Check & Error Path",
+      "id": "mt-sticky-stage2",
+      "name": "Sticky Note - Stage 2 MailTrust Audit",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
         1060,
-        40
-      ]
+        120
+      ],
+      "parameters": {
+        "width": 1040,
+        "height": 640,
+        "color": 7,
+        "content": "## 2. Rate-Safe MailTrust Audit, CRM Stamp & Error Isolation\n- Processes **1 lead at a time** via `GET /v1/email/check` using native n8n **Header Auth** (zero hardcoded keys).\n- Stamps `Pending_Leads` immediately so scheduled runs never double-bill; HTTP failures route to `Error_Log` (bottom row) without halting the batch."
+      }
     },
     {
-      "parameters": {
-        "content": "### 3. 4-Lane Intelligent Routing\n- **Safe (`SAFE_TO_SEND`)**: Push directly to Instantly / Smartlead / HubSpot sequencer webhook.\n- **SEG Firewall (`CAUTION_SEG_GATEWAY`)**: Run deep `GET /v1/domain/audit` (recursive SPF 10-lookup count, DMARC policy, grade) -> log enterprise queue + alert SDRs in Slack to switch to LinkedIn/1:1 plain text.\n- **Role / Freemail (`CAUTION_ROLE_OR_FREEMAIL`)**: Route to `Manual_Triage`.\n- **Blocked / Typo (`DO_NOT_SEND`)**: If `suggestedEmail` is present (common domain typo), auto-reverify the corrected address before logging to `Typo_Review`; otherwise write to `Suppression_List`.",
-        "height": 230,
-        "width": 1340,
-        "color": 6
-      },
-      "id": "mt-sticky-routing",
-      "name": "Stage 3: 4-Lane Deliverability Routing",
+      "id": "mt-sticky-stage4",
+      "name": "Sticky Note - Stage 4 Daily Digest",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        2240,
+        1060,
+        -340
+      ],
+      "parameters": {
+        "width": 920,
+        "height": 400,
+        "color": 6,
+        "content": "## 4. End-of-Run Daily Hygiene Digest (Slack)\n- Runs automatically once `Loop Leads` finishes (`done` output).\n- Summarizes total audited leads, Safe vs. SEG vs. Suppressed counts, top SEG firewalls detected, and % sender-domain risk prevented."
+      }
+    },
+    {
+      "id": "mt-sticky-router",
+      "name": "Sticky Note - Stage 3 Verdict Router",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2140,
+        120
+      ],
+      "parameters": {
+        "width": 320,
+        "height": 380,
+        "color": 7,
+        "content": "## 3. Verdict Router\nSplits each audited lead into 4 deliverability lanes based on `coldEmailVerdict`."
+      }
+    },
+    {
+      "id": "mt-sticky-lane-safe",
+      "name": "Sticky Note - Lane A Safe Sequencer",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2520,
         -240
-      ]
+      ],
+      "parameters": {
+        "width": 760,
+        "height": 320,
+        "color": 4,
+        "content": "### Lane A: Safe to Send (`SAFE_TO_SEND`)\nPushes verified prospects directly to your Instantly, Smartlead, Lemlist, or HubSpot webhook with MailTrust score metadata."
+      }
     },
     {
-      "parameters": {
-        "content": "### 4. Daily Deliverability Hygiene Digest\nWhen `Loop Leads` completes (`done` branch), aggregates exact lane counts, top enterprise SEG gateways encountered, typos auto-repaired, and sender-reputation threats prevented, then posts a concise summary to Slack.",
-        "height": 200,
-        "width": 560,
-        "color": 3
-      },
-      "id": "mt-sticky-digest",
-      "name": "Stage 4: End-of-Run Slack Digest",
+      "id": "mt-sticky-lane-seg",
+      "name": "Sticky Note - Lane B Enterprise SEG",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        1280,
-        -360
-      ]
+        2520,
+        120
+      ],
+      "parameters": {
+        "width": 1380,
+        "height": 320,
+        "color": 1,
+        "content": "### Lane B: Enterprise SEG Firewall (`CAUTION_SEG_GATEWAY`)\nRuns deep `GET /v1/domain/audit` (SPF 10-lookup count, DMARC policy, grade), logs `SEG_Enterprise_Queue`, and alerts SDRs in Slack to switch to LinkedIn / 1:1 plain-text outreach."
+      }
+    },
+    {
+      "id": "mt-sticky-lane-triage",
+      "name": "Sticky Note - Lane C Manual Triage",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2520,
+        480
+      ],
+      "parameters": {
+        "width": 760,
+        "height": 300,
+        "color": 2,
+        "content": "### Lane C: Freemail / Role Account (`CAUTION_ROLE_OR_FREEMAIL`)\nRoutes generic inboxes and free email providers to `Manual_Triage` so SDRs can verify decision-maker fit before outreach."
+      }
+    },
+    {
+      "id": "mt-sticky-lane-suppress",
+      "name": "Sticky Note - Lane D Typo & Suppression",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2520,
+        820
+      ],
+      "parameters": {
+        "width": 1180,
+        "height": 520,
+        "color": 3,
+        "content": "### Lane D: Typo Auto-Repair & Suppression Guard (`DO_NOT_SEND`)\n- **Top branch**: When `suggestedEmail` is present (e.g., mistyped domain), automatically re-verifies the corrected address and logs it to `Typo_Review`.\n- **Bottom branch**: Writes disposable, newly-registered `<30d` RDAP, or threat-listed domains directly to `Suppression_List`."
+      }
+    },
+    {
+      "id": "mt-sticky-pacing",
+      "name": "Sticky Note - Rate-Safe Loop Pacing",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3960,
+        320
+      ],
+      "parameters": {
+        "width": 320,
+        "height": 320,
+        "color": 7,
+        "content": "### Rate-Limit Pacing\nWaits **250 ms** between leads before returning to `Loop Leads`."
+      }
     },
     {
       "parameters": {
@@ -97,8 +177,8 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
-        180,
-        320
+        120,
+        340
       ]
     },
     {
@@ -121,8 +201,8 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        400,
-        320
+        360,
+        340
       ]
     },
     {
@@ -134,8 +214,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        620,
-        320
+        600,
+        340
       ]
     },
     {
@@ -167,7 +247,7 @@
       "typeVersion": 2.2,
       "position": [
         840,
-        320
+        340
       ]
     },
     {
@@ -191,8 +271,8 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        1100,
-        320
+        1120,
+        340
       ]
     },
     {
@@ -236,7 +316,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1360,
+        1380,
         340
       ],
       "onError": "continueErrorOutput"
@@ -270,8 +350,8 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        1620,
-        620
+        1640,
+        600
       ]
     },
     {
@@ -285,8 +365,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1880,
-        620
+        1900,
+        600
       ]
     },
     {
@@ -300,8 +380,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1620,
-        320
+        1640,
+        340
       ]
     },
     {
@@ -338,8 +418,8 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        1880,
-        320
+        1900,
+        340
       ]
     },
     {
@@ -424,7 +504,7 @@
       "typeVersion": 3.2,
       "position": [
         2240,
-        320
+        340
       ]
     },
     {
@@ -445,8 +525,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2540,
-        60
+        2620,
+        -40
       ],
       "onError": "continueRegularOutput"
     },
@@ -461,8 +541,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2840,
-        60
+        2960,
+        -40
       ]
     },
     {
@@ -506,8 +586,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2540,
-        280
+        2600,
+        300
       ],
       "onError": "continueRegularOutput"
     },
@@ -522,8 +602,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2800,
-        280
+        2860,
+        300
       ]
     },
     {
@@ -560,8 +640,8 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        3060,
-        280
+        3120,
+        300
       ]
     },
     {
@@ -580,8 +660,8 @@
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.3,
       "position": [
-        3320,
-        280
+        3380,
+        300
       ]
     },
     {
@@ -595,8 +675,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3580,
-        280
+        3640,
+        300
       ]
     },
     {
@@ -630,8 +710,8 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        2540,
-        480
+        2620,
+        640
       ]
     },
     {
@@ -645,8 +725,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2840,
-        480
+        2960,
+        640
       ]
     },
     {
@@ -677,8 +757,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2540,
-        720
+        2600,
+        1080
       ]
     },
     {
@@ -718,8 +798,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2800,
-        660
+        2880,
+        990
       ],
       "onError": "continueRegularOutput"
     },
@@ -754,8 +834,8 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        3060,
-        660
+        3160,
+        990
       ]
     },
     {
@@ -769,8 +849,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3320,
-        660
+        3440,
+        990
       ]
     },
     {
@@ -807,8 +887,8 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        2800,
-        860
+        2880,
+        1190
       ]
     },
     {
@@ -822,8 +902,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3060,
-        860
+        3160,
+        1190
       ]
     },
     {
@@ -836,8 +916,8 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        3840,
-        480
+        4060,
+        500
       ]
     },
     {
@@ -849,7 +929,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1360,
+        1260,
         -100
       ]
     },
