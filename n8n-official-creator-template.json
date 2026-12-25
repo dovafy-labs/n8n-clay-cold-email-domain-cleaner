@@ -1,5 +1,5 @@
 {
-  "name": "Route Cold Email Leads by SEG Firewall, RDAP Fraud & Typo Risk with MailTrust, Google Sheets & Slack",
+  "name": "Screen leads against opt-outs and recover failed CRM handoffs with MailTrust",
   "nodes": [
     {
       "id": "mt-sticky-overview",
@@ -7,13 +7,13 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -560,
+        -832,
         -352
       ],
       "parameters": {
-        "content": "## Route cold email leads with MailTrust\n\n### How it works\n\n1. Runs every weekday at 08:00, reads unaudited rows from Google Sheets (`Pending_Leads`), normalizes addresses, and removes duplicates.\n2. Loops one lead at a time through MailTrust (`GET /v1/email/check`) to detect Proofpoint/Mimecast SEG firewalls, disposable domains, `<30d` RDAP burners, and typos.\n3. Stamps each row `AUDITED` in Google Sheets to prevent double billing, while logging transient API errors to `Error_Log`.\n4. Routes leads into four lanes: safe leads to your sequencer, SEG accounts to deep SPF/DMARC audits + Slack alerts, role/freemail to triage, and typos/high-risk domains to repair or suppression.\n5. Posts a daily Slack hygiene digest once all leads finish.\n\n### Setup steps\n\n- [ ] Subscribe to **MailTrust** on RapidAPI (`mailtrust-email-deliverability-domain-security`) and add an **HTTP Header Auth** credential (`X-RapidAPI-Key`) to all three MailTrust nodes.\n- [ ] Connect **Google Sheets**, replace `REPLACE_WITH_YOUR_GOOGLE_SHEET_ID`, and create tabs: `Pending_Leads`, `SEG_Enterprise_Queue`, `Typo_Review`, `Manual_Triage`, `Suppression_List`, `Error_Log`.\n- [ ] Connect **Slack** and choose channels for SEG alerts and the daily digest.\n- [ ] Set your sequencer webhook URL and auth credential in **Push Safe Lead to Cold Sequencer**.\n\n### Customization\n\nAdjust the weekday cron, change the `250 ms` Wait interval for your API tier, or swap the sequencer HTTP node for a native CRM.",
+        "content": "## Screen leads and recover failed handoffs\n\n### How it works\n1. At 08:00 each weekday, load suppressions before reading the lead queue. Skip opted-out, duplicate and processed addresses.\n2. Check up to 50 prospects per run. A second API call may be needed for a firewall or typo.\n3. Reserve each checked row before routing. Keep enterprise domains, role accounts and suspicious addresses out of automated sequences.\n4. Log failed deliveries for review. A corrected address always needs approval. Only successful sequencer calls count as accepted.\n5. Review the Slack report and reconcile rows still marked ROUTING before retrying.\n\n### Setup steps\n- Connect Google Sheets. Use Pending_Leads, Suppression_List, Error_Log, Manual_Triage, SEG_Enterprise_Queue and Typo_Review. Match the headers to the column mappings.\n- Use a RapidAPI Header Auth credential named X-RapidAPI-Key on all three MailTrust checks.\n- Replace the sequencer URL and credential. Use a service that accepts an Idempotency-Key header. Connect both Slack channels.\n- Test with a staging sheet and an approved test destination before scheduling.",
         "width": 496,
-        "height": 880
+        "height": 960
       }
     },
     {
@@ -22,12 +22,12 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        0,
+        -272,
         0
       ],
       "parameters": {
-        "content": "## 1. Fetch & deduplicate pending leads\n\nTriggers weekdays at 08:00, loads unaudited Google Sheets rows, removes duplicate emails, and stops cleanly when no leads are pending.",
-        "width": 992,
+        "content": "## 1. Enforce opt-outs and bound the run\n\nRead Suppression_List first. Exclude opt-outs, previous attempts and duplicates before spending credits. Limit each run to 50 leads.",
+        "width": 1264,
         "height": 528,
         "color": 7
       }
@@ -42,7 +42,7 @@
         0
       ],
       "parameters": {
-        "content": "## 2. Audit each lead, stamp CRM & route by verdict\n\nChecks each email via MailTrust (Header Auth), stamps `AUDITED` in Google Sheets to prevent double billing, and routes by `coldEmailVerdict`.",
+        "content": "## 2. Check risk and reserve the row\n\nROUTING means a verdict was recorded, not that the next step succeeded. Reconcile stalled rows against the destination before retrying.",
         "width": 1440,
         "height": 304,
         "color": 7
@@ -58,8 +58,8 @@
         -352
       ],
       "parameters": {
-        "content": "## 3. Push safe leads to cold sequencer\n\nSends `SAFE_TO_SEND` prospects with deliverability metadata to your outbound sequencer webhook.",
-        "width": 608,
+        "content": "## 3. Hand off safe leads once\n\nReplace the URL and credential. Send a stable idempotency key. An HTTP error goes to review, never to the accepted count.",
+        "width": 1088,
         "height": 304,
         "color": 7
       }
@@ -106,7 +106,7 @@
         704
       ],
       "parameters": {
-        "content": "## 6. Re-verify typos or suppress high-risk domains\n\nAuto-checks MailTrust typo suggestions into `Typo_Review`, and suppresses disposables, `<30d` RDAP burners, and threat-listed domains.",
+        "content": "## 6. Review corrections and suppress risks\n\nRecheck suggestions without sending them. A negative result stays in review. Failed requests enter the error log.",
         "width": 1312,
         "height": 512,
         "color": 7
@@ -138,7 +138,7 @@
         1264
       ],
       "parameters": {
-        "content": "## Error handling: Isolate MailTrust API errors\n\nLogs transient HTTP failures to `Error_Log` and tags them for the digest without stopping the rest of the batch.",
+        "content": "## Failed steps\n\nReview Error_Log before replaying. The initial API check can retry on a subsequent run. Later failures stay on hold.",
         "width": 608,
         "height": 304,
         "color": 7
@@ -154,8 +154,8 @@
         1264
       ],
       "parameters": {
-        "content": "## Pace loop\n\nWaits 250 ms before next lead.",
-        "width": 288,
+        "content": "## Reconcile outcomes and pace the loop\n\nSave the outcome before returning to the loop. REVIEW requires reconciliation. Wait 250 ms between leads.",
+        "width": 1110,
         "height": 304,
         "color": 7
       }
@@ -176,7 +176,7 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
-        64,
+        -208,
         128
       ]
     },
@@ -202,11 +202,13 @@
       "position": [
         304,
         128
-      ]
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
     },
     {
       "parameters": {
-        "jsCode": "// Filter rows without a MailTrust status, normalize emails, and deduplicate within this run.\nconst seen = new Set();\nconst valid = [];\n\nfor (const item of $input.all()) {\n  const row = item.json || {};\n  const existingStatus = String(row.mailtrust_status || '').trim();\n  if (existingStatus) continue;\n\n  const rawEmail = String(row.email || row.Email || row['Email Address'] || '').trim().toLowerCase();\n  if (!rawEmail || !rawEmail.includes('@')) continue;\n  if (seen.has(rawEmail)) continue;\n  seen.add(rawEmail);\n\n  const domain = rawEmail.split('@')[1] || '';\n  valid.push({\n    json: {\n      row_number: row.row_number ?? null,\n      firstName: String(row.firstName || row['First Name'] || '').trim(),\n      lastName: String(row.lastName || row['Last Name'] || '').trim(),\n      company: String(row.company || row.Company || '').trim(),\n      source: String(row.source || row.Source || 'sheet').trim(),\n      email: rawEmail,\n      domain,\n    },\n  });\n}\n\nif (valid.length === 0) {\n  return [{ json: { _emptyBatch: true, pendingCount: 0 } }];\n}\n\nreturn valid;"
+        "jsCode": "// Apply exclusions across the whole sheet before taking this run's slice.\nconst key = row => String(row.email ?? '').trim().toLowerCase();\nconst blocked = new Set($('Read Suppression List').all().map(i => key(i.json)));\nconst rows = $input.all();\nfor (const { json: row } of rows) {\n  if (String(row.mailtrust_status ?? '').trim() ||\n      /^(1|true|yes|stop|unsubscribed)$/i.test(String(row.opt_out ?? '').trim())) {\n    blocked.add(key(row));\n  }\n}\nconst batch = [];\nfor (const [index, { json: row }] of rows.entries()) {\n  const email = key(row);\n  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email) || blocked.has(email)) continue;\n  blocked.add(email);\n  batch.push({ pairedItem: { item: index }, json: {\n    email, sheetEmail: row.email, domain: email.split('@')[1],\n    firstName: String(row.firstName ?? row['First Name'] ?? '').trim(),\n    lastName: String(row.lastName ?? row['Last Name'] ?? '').trim(),\n    company: String(row.company ?? row.Company ?? '').trim(),\n    source: String(row.source ?? 'sheet'), row_number: row.row_number,\n  } });\n  if (batch.length >= 50) break;\n}\nreturn batch.length ? batch : [{ json: { _emptyBatch: true } }];\n"
       },
       "id": "mt-normalize-dedup",
       "name": "Normalize, Filter Pending & Deduplicate",
@@ -338,11 +340,13 @@
           "value": {
             "email": "={{ $('Loop Leads (1 by 1)').item.json.email }}",
             "company": "={{ $('Loop Leads (1 by 1)').item.json.company }}",
-            "error_message": "={{ $json.error?.message || $json.message || 'MailTrust HTTP request failed' }}",
+            "error_message": "={{ ($prevNode.name || 'Check') + ': ' + String($json.error?.message || $json.message || 'Request failed').slice(0, 180) }}",
             "failed_at": "={{ $now.toISO() }}"
           }
         },
-        "options": {}
+        "options": {
+          "cellFormat": "RAW"
+        }
       },
       "id": "mt-log-api-error",
       "name": "Log API Error (Google Sheets)",
@@ -402,24 +406,27 @@
             "email"
           ],
           "value": {
-            "email": "={{ $json.email }}",
-            "mailtrust_status": "AUDITED",
+            "email": "={{ $('Loop Leads (1 by 1)').item.json.sheetEmail }}",
+            "mailtrust_status": "ROUTING",
             "cold_verdict": "={{ $json.coldEmailVerdict }}",
             "trust_score": "={{ $json.trustScore }}",
             "seg_gateway": "={{ $json.segGateway || 'NONE' }}",
             "checked_at": "={{ $json.checkedAt }}"
           }
         },
-        "options": {}
+        "options": {
+          "cellFormat": "RAW"
+        }
       },
       "id": "mt-stamp-crm-sheet",
-      "name": "Stamp Audited Status in CRM Sheet",
+      "name": "Reserve Checked Lead in CRM",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
         1840,
         128
-      ]
+      ],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -517,6 +524,15 @@
         "jsonBody": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  first_name: $('Merge Lead + MailTrust Signals').item.json.firstName,\n  last_name: $('Merge Lead + MailTrust Signals').item.json.lastName,\n  company_name: $('Merge Lead + MailTrust Signals').item.json.company,\n  custom_variables: {\n    mailtrust_score: $('Merge Lead + MailTrust Signals').item.json.trustScore,\n    mail_provider: $('Merge Lead + MailTrust Signals').item.json.providerLabel,\n    dmarc_policy: $('Merge Lead + MailTrust Signals').item.json.dmarcPolicy\n  }\n} }}",
         "options": {
           "timeout": 10000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ 'lead-' + $('Loop Leads (1 by 1)').item.json.email.hash('sha256') }}"
+            }
+          ]
         }
       },
       "id": "mt-push-sequencer",
@@ -527,7 +543,7 @@
         2688,
         -224
       ],
-      "onError": "continueRegularOutput"
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -588,7 +604,7 @@
         2656,
         128
       ],
-      "onError": "continueRegularOutput"
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -632,7 +648,9 @@
             "checked_at": "={{ $json.checkedAt }}"
           }
         },
-        "options": {}
+        "options": {
+          "cellFormat": "RAW"
+        }
       },
       "id": "mt-sheet-seg-queue",
       "name": "Log Enterprise SEG Queue (Sheets)",
@@ -641,7 +659,8 @@
       "position": [
         3168,
         128
-      ]
+      ],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -661,7 +680,8 @@
       "position": [
         3424,
         128
-      ]
+      ],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -702,7 +722,9 @@
             "checked_at": "={{ $('Merge Lead + MailTrust Signals').item.json.checkedAt }}"
           }
         },
-        "options": {}
+        "options": {
+          "cellFormat": "RAW"
+        }
       },
       "id": "mt-sheet-manual-triage",
       "name": "Log Freemail/Role to Manual Triage",
@@ -711,7 +733,8 @@
       "position": [
         2688,
         480
-      ]
+      ],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -739,7 +762,7 @@
           "conditions": [
             {
               "id": "cond-has-typo",
-              "leftValue": "={{ Boolean($('Merge Lead + MailTrust Signals').item.json.suggestedEmail) }}",
+              "leftValue": "={{ Boolean($('Merge Lead + MailTrust Signals').item.json.suggestedEmail) && !$('Merge Lead + MailTrust Signals').item.json.isThreatListed && !$('Merge Lead + MailTrust Signals').item.json.isDisposable }}",
               "rightValue": true,
               "operator": {
                 "type": "boolean",
@@ -800,7 +823,7 @@
         2960,
         848
       ],
-      "onError": "continueRegularOutput"
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -826,25 +849,28 @@
             "checked_at": "={{ $now.toISO() }}"
           }
         },
-        "options": {}
+        "options": {
+          "cellFormat": "RAW"
+        }
       },
       "id": "mt-sheet-typo-review",
-      "name": "Log Repaired Typo Lead (Sheets)",
+      "name": "Queue Rechecked Address for Review",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
         3248,
         848
-      ]
+      ],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
         "mode": "raw",
-        "jsonOutput": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  company: $('Merge Lead + MailTrust Signals').item.json.company,\n  lane: 'TYPO_REPAIRED',\n  coldEmailVerdict: 'DO_NOT_SEND',\n  segGateway: null,\n  typoRepaired: true,\n  apiError: false\n} }}",
+        "jsonOutput": "={{ {\n  email: $('Merge Lead + MailTrust Signals').item.json.email,\n  company: $('Merge Lead + MailTrust Signals').item.json.company,\n  lane: $('Auto Re-Verify Suggested Typo Fix').item.json.coldEmailVerdict === 'SAFE_TO_SEND' ? 'TYPO_CANDIDATE' : 'TYPO_HELD',\n  coldEmailVerdict: 'DO_NOT_SEND',\n  segGateway: null,\n  typoRepaired: false,\n  apiError: false\n} }}",
         "options": {}
       },
       "id": "mt-summary-typo",
-      "name": "Tag Typo Repair for Digest",
+      "name": "Tag Recheck Outcome for Digest",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
@@ -879,7 +905,9 @@
             "checked_at": "={{ $('Merge Lead + MailTrust Signals').item.json.checkedAt }}"
           }
         },
-        "options": {}
+        "options": {
+          "cellFormat": "RAW"
+        }
       },
       "id": "mt-sheet-suppress",
       "name": "Write to Global Suppression List",
@@ -888,7 +916,8 @@
       "position": [
         2960,
         1040
-      ]
+      ],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -915,13 +944,13 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        4048,
+        4816,
         1392
       ]
     },
     {
       "parameters": {
-        "jsCode": "const items = $input.all().map((i) => i.json || {});\nconst counts = {\n  total: items.length,\n  safe: 0,\n  seg: 0,\n  triage: 0,\n  typoRepaired: 0,\n  suppressed: 0,\n  apiErrors: 0,\n};\nconst segVendors = {};\n\nfor (const row of items) {\n  if (row.lane === 'SAFE_TO_SEND') counts.safe++;\n  else if (row.lane === 'CAUTION_SEG_GATEWAY') {\n    counts.seg++;\n    const v = row.segGateway || 'ENTERPRISE_SEG';\n    segVendors[v] = (segVendors[v] || 0) + 1;\n  } else if (row.lane === 'CAUTION_ROLE_OR_FREEMAIL') counts.triage++;\n  else if (row.lane === 'TYPO_REPAIRED') counts.typoRepaired++;\n  else if (row.lane === 'API_ERROR') counts.apiErrors++;\n  else counts.suppressed++;\n}\n\nconst protectedCount = counts.seg + counts.suppressed + counts.typoRepaired;\nconst protectedPct = counts.total > 0 ? Math.round((protectedCount / counts.total) * 100) : 0;\nconst topSegSummary = Object.entries(segVendors)\n  .sort((a, b) => b[1] - a[1])\n  .slice(0, 5)\n  .map(([k, v]) => `${k} (${v})`)\n  .join(', ') || 'None';\n\nreturn [{ json: { ...counts, protectedCount, protectedPct, topSegSummary, runAt: new Date().toISOString() } }];"
+        "jsCode": "const items = $input.all().map((i) => i.json || {});\nconst counts = {\n  total: items.length,\n  safe: 0,\n  seg: 0,\n  triage: 0,\n  typoCandidates: 0,\n  typoHeld: 0,\n  suppressed: 0,\n  apiErrors: 0,\n};\nconst segVendors = Object.create(null);\n\nfor (const row of items) {\n  if (row.lane === 'SAFE_TO_SEND') counts.safe++;\n  else if (row.lane === 'CAUTION_SEG_GATEWAY') {\n    counts.seg++;\n    const v = row.segGateway || 'ENTERPRISE_SEG';\n    segVendors[v] = (segVendors[v] || 0) + 1;\n  } else if (row.lane === 'CAUTION_ROLE_OR_FREEMAIL') counts.triage++;\n  else if (row.lane === 'TYPO_CANDIDATE') counts.typoCandidates++;\n  else if (row.lane === 'TYPO_HELD') counts.typoHeld++;\n  else if (row.lane === 'API_ERROR') counts.apiErrors++;\n  else counts.suppressed++;\n}\n\nconst protectedCount = counts.seg + counts.suppressed + counts.typoCandidates + counts.typoHeld + counts.triage;\nconst protectedPct = counts.total > 0 ? Math.round((protectedCount / counts.total) * 100) : 0;\nconst topSegSummary = Object.entries(segVendors)\n  .sort((a, b) => b[1] - a[1])\n  .slice(0, 5)\n  .map(([k, v]) => `${k} (${v})`)\n  .join(', ') || 'None';\n\nreturn [{ json: { ...counts, protectedCount, protectedPct, topSegSummary, runAt: new Date().toISOString() } }];"
       },
       "id": "mt-aggregate-digest",
       "name": "Aggregate Daily Hygiene Metrics",
@@ -940,7 +969,7 @@
           "value": "REPLACE_WITH_OPS_SLACK_CHANNEL_ID",
           "mode": "id"
         },
-        "text": "=:white_check_mark: *MailTrust Daily Cold-Email Hygiene Digest*\n• *Total Leads Audited*: {{ $json.total }}\n• *Safe -> Cold Sequencer*: {{ $json.safe }}\n• *Enterprise SEG -> LinkedIn/1:1*: {{ $json.seg }} ({{ $json.topSegSummary }})\n• *Typos Auto-Reverified*: {{ $json.typoRepaired }}\n• *Role/Freemail -> Manual Triage*: {{ $json.triage }}\n• *Suppressed (Burner/Disposable/Threat)*: {{ $json.suppressed }}\n• *API Errors Logged*: {{ $json.apiErrors }}\n• *Sender Domain Risk Prevented*: `{{ $json.protectedPct }}%` ({{ $json.protectedCount }}/{{ $json.total }} leads diverted or suppressed before sending)",
+        "text": "=:white_check_mark: *MailTrust Daily Cold-Email Hygiene Digest*\n• *Leads processed*: {{ $json.total }}\n• *Accepted by sequencer*: {{ $json.safe }}\n• *Enterprise SEG -> LinkedIn/1:1*: {{ $json.seg }} ({{ $json.topSegSummary }})\n• *Corrections for review*: {{ $json.typoCandidates }} candidates, {{ $json.typoHeld }} held\n• *Role/Freemail -> Manual Triage*: {{ $json.triage }}\n• *Suppressed (Burner/Disposable/Threat)*: {{ $json.suppressed }}\n• *Failures in Error_Log*: {{ $json.apiErrors }}\n• *Diverted from automation*: `{{ $json.protectedPct }}%` ({{ $json.protectedCount }}/{{ $json.total }} leads diverted or suppressed before sending)",
         "otherOptions": {}
       },
       "id": "mt-slack-daily-digest",
@@ -951,6 +980,98 @@
         1440,
         -224
       ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Suppression_List",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "mt-opt-outs",
+      "name": "Read Suppression List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        48,
+        128
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ { ...$json, result: $json.lane === 'TYPO_CANDIDATE' || $json.lane === 'TYPO_HELD' ? 'REVIEW' : $json.lane } }}",
+        "options": {}
+      },
+      "id": "mt-receipt",
+      "name": "Collect Route Receipt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4048,
+        1392
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Pending_Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "email"
+          ],
+          "value": {
+            "email": "={{ $('Loop Leads (1 by 1)').item.json.sheetEmail }}",
+            "mailtrust_status": "={{ $json.result }}"
+          }
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "mt-final-status",
+      "name": "Save Final CRM Outcome",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4304,
+        1392
+      ],
+      "onError": "stopWorkflow"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ $('Collect Route Receipt').item.json }}",
+        "options": {}
+      },
+      "id": "mt-restore-outcome",
+      "name": "Restore Route Receipt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4560,
+        1392
+      ]
     }
   ],
   "connections": {
@@ -958,7 +1079,7 @@
       "main": [
         [
           {
-            "node": "Read Pending Leads (Google Sheets)",
+            "node": "Read Suppression List",
             "type": "main",
             "index": 0
           }
@@ -1067,18 +1188,7 @@
       "main": [
         [
           {
-            "node": "Stamp Audited Status in CRM Sheet",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Stamp Audited Status in CRM Sheet": {
-      "main": [
-        [
-          {
-            "node": "Route by Cold Email Verdict",
+            "node": "Reserve Checked Lead in CRM",
             "type": "main",
             "index": 0
           }
@@ -1125,6 +1235,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -1132,7 +1249,7 @@
       "main": [
         [
           {
-            "node": "Rate-Safe Pause (250ms)",
+            "node": "Collect Route Receipt",
             "type": "main",
             "index": 0
           }
@@ -1144,6 +1261,13 @@
         [
           {
             "node": "Build Enterprise SEG Account Brief",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
             "type": "main",
             "index": 0
           }
@@ -1169,6 +1293,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -1180,6 +1311,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -1187,7 +1325,7 @@
       "main": [
         [
           {
-            "node": "Rate-Safe Pause (250ms)",
+            "node": "Collect Route Receipt",
             "type": "main",
             "index": 0
           }
@@ -1202,6 +1340,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -1209,7 +1354,7 @@
       "main": [
         [
           {
-            "node": "Rate-Safe Pause (250ms)",
+            "node": "Collect Route Receipt",
             "type": "main",
             "index": 0
           }
@@ -1238,29 +1383,14 @@
       "main": [
         [
           {
-            "node": "Log Repaired Typo Lead (Sheets)",
+            "node": "Queue Rechecked Address for Review",
             "type": "main",
             "index": 0
           }
-        ]
-      ]
-    },
-    "Log Repaired Typo Lead (Sheets)": {
-      "main": [
+        ],
         [
           {
-            "node": "Tag Typo Repair for Digest",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Tag Typo Repair for Digest": {
-      "main": [
-        [
-          {
-            "node": "Rate-Safe Pause (250ms)",
+            "node": "Log API Error (Google Sheets)",
             "type": "main",
             "index": 0
           }
@@ -1275,6 +1405,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -1282,7 +1419,7 @@
       "main": [
         [
           {
-            "node": "Rate-Safe Pause (250ms)",
+            "node": "Collect Route Receipt",
             "type": "main",
             "index": 0
           }
@@ -1305,6 +1442,97 @@
         [
           {
             "node": "Post Daily Hygiene Digest (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Suppression List": {
+      "main": [
+        [
+          {
+            "node": "Read Pending Leads (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserve Checked Lead in CRM": {
+      "main": [
+        [
+          {
+            "node": "Route by Cold Email Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue Rechecked Address for Review": {
+      "main": [
+        [
+          {
+            "node": "Tag Recheck Outcome for Digest",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log API Error (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag Recheck Outcome for Digest": {
+      "main": [
+        [
+          {
+            "node": "Collect Route Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Route Receipt": {
+      "main": [
+        [
+          {
+            "node": "Save Final CRM Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Final CRM Outcome": {
+      "main": [
+        [
+          {
+            "node": "Restore Route Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Route Receipt": {
+      "main": [
+        [
+          {
+            "node": "Rate-Safe Pause (250ms)",
             "type": "main",
             "index": 0
           }
